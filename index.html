@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#181036" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Duskfall · Loopback Games</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="main.js"></script>
+  </head>
+  <body>
+    <canvas class="sky" id="scene" aria-hidden="true"></canvas>
+    <canvas class="sky" id="lights" aria-hidden="true"></canvas>
+    <header>
+      <button
+        class="theme panel"
+        id="theme"
+        aria-label="Choose theme"
+        aria-haspopup="dialog"
+      >
+        <canvas data-icon="sun"></canvas><span id="world">Sunset Valley</span
+        ><canvas data-icon="chevron"></canvas>
+      </button>
+      <div class="tools">
+        <button
+          class="panel"
+          id="music"
+          aria-label="Music"
+          aria-pressed="true"
+          title="Music"
+        >
+          <canvas data-icon="music"></canvas>
+        </button>
+        <button
+          class="panel"
+          id="sound"
+          aria-label="Sound effects"
+          aria-pressed="true"
+          title="Sound effects"
+        >
+          <canvas data-icon="sound"></canvas>
+        </button>
+        <button
+          class="panel"
+          id="help"
+          aria-label="How to play"
+          title="How to play"
+          aria-haspopup="dialog"
+        >
+          <canvas data-icon="help"></canvas>
+        </button>
+        <button
+          class="panel"
+          id="pause"
+          aria-label="Pause"
+          title="Pause (P)"
+          hidden
+        >
+          <canvas data-icon="pause"></canvas>
+        </button>
+      </div>
+    </header>
+    <main>
+      <h1>
+        <span class="sr">Duskfall</span
+        ><canvas id="title" aria-hidden="true"></canvas>
+      </h1>
+      <div class="stage">
+        <div class="left">
+          <section class="stats panel" aria-label="Score">
+            <div class="stat">
+              <span class="label">Score</span><strong id="score">000000</strong>
+            </div>
+            <div class="stat best">
+              <span class="label"><canvas data-icon="trophy"></canvas>Best</span
+              ><strong id="best">000000</strong>
+            </div>
+          </section>
+          <section class="progress panel" aria-label="Progress">
+            <div class="stat">
+              <span class="label">Level</span><strong id="level">01</strong>
+            </div>
+            <div class="stat">
+              <span class="label">Lines</span><strong id="lines">00</strong>
+            </div>
+          </section>
+        </div>
+        <section class="well panel" aria-label="Game board">
+          <canvas
+            id="board"
+            aria-label="Falling blocks. Complete rows to clear them. See How to play for controls."
+          ></canvas>
+          <div class="overlay" id="overlay">
+            <h2 id="message" hidden>Paused</h2>
+            <button class="play" id="play">
+              <canvas data-icon="play"></canvas
+              ><span id="play-label">Play</span>
+            </button>
+            <span class="prompt" id="prompt">or press Enter</span>
+          </div>
+          <div id="notice" class="sr" role="status"></div>
+        </section>
+        <section class="next panel" aria-label="Up next">
+          <h2 class="label">Next</h2>
+          <canvas id="next"></canvas>
+        </section>
+        <section class="held panel" aria-label="Held piece">
+          <h2 class="label">Hold</h2>
+          <canvas id="held"></canvas>
+        </section>
+      </div>
+      <div class="guide" aria-label="Keyboard controls">
+        <span><kbd>←</kbd><kbd>→</kbd> Move</span>
+        <span><kbd>↑</kbd> Rotate</span>
+        <span><kbd>↓</kbd> Soft drop</span>
+        <span><kbd>Space</kbd> Hard drop</span>
+        <span><kbd>C</kbd> Hold</span>
+      </div>
+      <div class="pad" aria-label="Touch controls">
+        <button class="panel" data-act="left" aria-label="Move left">
+          <canvas data-icon="left"></canvas>
+        </button>
+        <button class="panel" data-act="right" aria-label="Move right">
+          <canvas data-icon="right"></canvas>
+        </button>
+        <button class="panel" data-act="down" aria-label="Soft drop">
+          <canvas data-icon="down"></canvas>
+        </button>
+        <button class="panel" data-act="rotate" aria-label="Rotate">
+          <canvas data-icon="rotate"></canvas>
+        </button>
+        <button class="panel" data-act="hold" aria-label="Hold">
+          <canvas data-icon="hold"></canvas>
+        </button>
+        <button class="panel" data-act="drop" aria-label="Hard drop">
+          <canvas data-icon="drop"></canvas>
+        </button>
+      </div>
+    </main>
+    <dialog id="themes" class="panel" aria-labelledby="themes-title">
+      <form method="dialog">
+        <button class="close" aria-label="Close">×</button>
+      </form>
+      <h2 id="themes-title">Theme</h2>
+      <div id="options"></div>
+    </dialog>
+    <dialog id="instructions" class="panel" aria-labelledby="how-title">
+      <form method="dialog">
+        <button class="close" aria-label="Close">×</button>
+      </form>
+      <h2 id="how-title">How to play</h2>
+      <p>
+        Fill a row to clear it. Clear several together for a bigger score. Every
+        eight rows, the blocks speed up.
+      </p>
+      <p>
+        <canvas data-icon="star"></canvas> Clear a row with a star to erase its
+        entire column and earn bonus points.
+      </p>
+      <dl>
+        <dt>Move</dt>
+        <dd>← → or drag sideways</dd>
+        <dt>Rotate</dt>
+        <dd>↑ / X or tap · Z reverses</dd>
+        <dt>Soft drop</dt>
+        <dd>↓ or drag down</dd>
+        <dt>Hard drop</dt>
+        <dd>Space or flick down</dd>
+        <dt>Hold</dt>
+        <dd>C or swipe up</dd>
+        <dt>Pause</dt>
+        <dd>P or Esc</dd>
+      </dl>
+      <p>
+        Hold saves a piece or swaps it back in, once per turn. The outline shows
+        where you’ll land.
+      </p>
+    </dialog>
+  </body>
+</html>
