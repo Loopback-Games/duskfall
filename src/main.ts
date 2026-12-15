@@ -19,9 +19,9 @@ const scene = canvas("scene"),
   lights = canvas("lights");
 const instructions = element("instructions", HTMLDialogElement);
 const themes = element("themes", HTMLDialogElement);
-const renderer = new Renderer(board);
-const audio = new Audio();
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
+const renderer = new Renderer(board, canvas("stack"), motion);
+const audio = new Audio();
 const notice = field("notice");
 
 function read(key: string) {
@@ -40,15 +40,12 @@ function save(key: string, value: number | boolean) {
 }
 let best = Number(read("best"));
 if (!Number.isSafeInteger(best) || best < 0) best = 0;
-let theme = Number(read("theme"));
-if (!Number.isInteger(theme) || !worlds[theme]) theme = 0;
-audio.music = read("music") !== "false";
-audio.effects = read("effects") !== "false";
+let world = worlds[Number(read("theme"))] ?? worlds[0];
 let game = new Game();
 let mode: "ready" | "playing" | "paused" | "over" = "ready";
 let dirty = true;
 
-function updateStats() {
+function updateStats(previews = true) {
   if (game.score > best) {
     best = game.score;
     save("best", best);
@@ -64,11 +61,12 @@ function updateStats() {
       String(n).padStart(id === "score" || id === "best" ? 6 : 2, "0"),
     );
   }
+  if (!previews) return;
   preview(next, game.queue);
   preview(held, game.held ? [game.held] : [], !game.canHold);
 }
-function layout() {
-  const world = worlds[theme] ?? worlds[0];
+function setTheme() {
+  document.documentElement.dataset.theme = world.id;
   document.documentElement.style.setProperty("--accent", world.accent);
   field("world").textContent = world.name;
   logo(canvas("title"), world.accent);
@@ -76,8 +74,31 @@ function layout() {
     "[data-icon]",
   ))
     icon(node, world.accent);
-  for (const item of [board, next, held]) resize(item);
-  resize(scene, Math.max(0.36, Math.min(0.7, 390 / innerHeight)));
+  layout();
+}
+
+let viewWidth = 0,
+  viewHeight = 0,
+  scale = 0;
+let sceneTimer = 0;
+function layout(resizing = false) {
+  viewWidth = innerWidth;
+  viewHeight = innerHeight;
+  scale = devicePixelRatio;
+  renderer.layout(world);
+  resize(next);
+  resize(held);
+  updateStats();
+  dirty = true;
+  wake();
+  // Stretch the existing landscape during a resize, then paint the final size once.
+  clearTimeout(sceneTimer);
+  if (resizing) sceneTimer = window.setTimeout(landscape, 100);
+  else landscape();
+}
+
+function landscape() {
+  resize(scene, Math.min(0.7, 390 / innerHeight, 1100 / innerWidth));
   lights.width = scene.width;
   lights.height = scene.height;
   paintScene(
@@ -85,15 +106,18 @@ function layout() {
     world,
     board.getBoundingClientRect().top / innerHeight,
   );
-  shimmer(context(lights), world, 0);
-  dirty = true;
-  updateStats();
+  drawLights();
+}
+function drawLights(seconds = 0) {
+  shimmer(context(lights), world, seconds);
 }
 
-let repeating: { action: Action; next: number; source: string } | undefined;
+type Repeat = { action: Action; next: number; interval: number };
+const repeats = new Map<string | number, Repeat>();
 function state(value: typeof mode) {
   mode = value;
-  repeating = undefined;
+  repeats.clear();
+  swipe = undefined;
   const playing = mode === "playing";
   field("overlay").hidden = playing;
   button("pause").hidden = !playing;
@@ -105,6 +129,7 @@ function state(value: typeof mode) {
     mode === "over" ? "Retry" : mode === "paused" ? "Resume" : "Play",
   );
   audio.volume(playing);
+  if (!playing) renderer.clearEffects();
   if (playing) {
     if (document.activeElement instanceof HTMLElement)
       document.activeElement.blur();
@@ -114,6 +139,7 @@ function state(value: typeof mode) {
     notice.textContent = "Game over. Score " + game.score;
   } else if (mode === "paused") notice.textContent = "Paused";
   dirty = true;
+  wake();
 }
 
 function start() {
@@ -123,6 +149,7 @@ function start() {
     game = new Game();
     updateStats();
   }
+  last = performance.now();
   state("playing");
   notice.textContent = "Playing";
 }
@@ -133,10 +160,22 @@ function modal(dialog: HTMLDialogElement) {
   pause();
   dialog.showModal();
 }
+// Leave Space and Enter available for gameplay after a pointer click.
+// Keyboard users keep native focus and activation for tabbed controls.
+for (const control of document.querySelectorAll<HTMLButtonElement>(
+  "header button",
+)) {
+  control.addEventListener("click", (event) => {
+    if (event.detail > 0) control.blur();
+  });
+}
 button("play").onclick = start;
 button("pause").onclick = pause;
 button("help").onclick = () => modal(instructions);
-button("theme").onclick = () => modal(themes);
+button("theme").onclick = () => {
+  if (!field("options").childElementCount) createOptions();
+  modal(themes);
+};
 for (const dialog of [instructions, themes]) {
   dialog.onclick = (event) => {
     if (event.target !== dialog) return;
@@ -150,27 +189,31 @@ for (const dialog of [instructions, themes]) {
       dialog.close();
   };
 }
-worlds.forEach((world, index) => {
-  const option = document.createElement("button");
-  const sample = document.createElement("canvas");
-  sample.width = 164;
-  sample.height = 88;
-  sample.setAttribute("aria-hidden", "true");
-  paintScene(context(sample), world);
-  option.append(sample, world.name);
-  option.setAttribute("aria-current", String(index === theme));
-  option.onclick = () => {
-    theme = index;
-    save("theme", index);
-    for (const item of field("options").children)
-      item.setAttribute("aria-current", String(item === option));
-    layout();
-    themes.close();
-  };
-  field("options").append(option);
-});
+function createOptions() {
+  const options = field("options");
+  worlds.forEach((choice, index) => {
+    const option = document.createElement("button");
+    const sample = document.createElement("canvas");
+    sample.width = 164;
+    sample.height = 88;
+    sample.setAttribute("aria-hidden", "true");
+    paintScene(context(sample), choice);
+    option.append(sample, choice.name);
+    option.setAttribute("aria-current", String(choice === world));
+    option.onclick = () => {
+      world = choice;
+      save("theme", index);
+      for (const item of options.children)
+        item.setAttribute("aria-current", String(item === option));
+      setTheme();
+      themes.close();
+    };
+    options.append(option);
+  });
+}
 for (const key of ["music", "effects"] as const) {
   const control = button(key === "music" ? "music" : "sound");
+  audio[key] = read(key) !== "false";
   control.setAttribute("aria-pressed", String(audio[key]));
   control.onclick = () => {
     audio.unlock();
@@ -190,25 +233,48 @@ function respond(action: Action) {
       notice.textContent =
         hit.rows.length + " rows cleared. " + hit.points + " points.";
   }
-  if (hit || action === "hold" || action === "down") updateStats();
+  if (hit || action === "hold") {
+    swipe = undefined;
+    updateStats();
+  } else if (action === "down") updateStats(false);
   if (game.over) state("over");
   else audio.play(action, hit);
 }
 
-function act(action: Action) {
-  if (mode === "playing" && game.act(action)) respond(action);
+function act(action: Action, draggedCells = 0) {
+  if (mode !== "playing" || !game.act(action, draggedCells)) return false;
+  respond(action);
+  return true;
 }
 
-function press(action: Action, source: string) {
+function press(action: Action, source?: string | number) {
   if (mode === "ready") start();
   if (mode !== "playing") return;
   act(action);
-  if (action === "left" || action === "right" || action === "down")
-    repeating = {
+  if (
+    source !== undefined &&
+    (action === "left" || action === "right" || action === "down")
+  )
+    repeats.set(source, {
       action,
       next: performance.now() + (action === "down" ? 65 : 155),
-      source,
-    };
+      interval: action === "down" ? 35 : 55,
+    });
+}
+
+function repeatInputs(now: number) {
+  // The most recently pressed direction wins on each axis.
+  let horizontal: Repeat | undefined, vertical: Repeat | undefined;
+  for (const input of repeats.values()) {
+    if (input.action === "down") vertical = input;
+    else horizontal = input;
+  }
+  for (const input of [horizontal, vertical]) {
+    if (!input || now < input.next) continue;
+    // Stay on the original schedule without replaying a backlog after a slow frame.
+    input.next = now + input.interval - ((now - input.next) % input.interval);
+    act(input.action);
+  }
 }
 
 const keys: Record<string, Action> = {
@@ -253,119 +319,138 @@ window.addEventListener("keydown", (event) => {
   event.preventDefault();
   if (!event.repeat) press(action, key);
 });
-window.addEventListener("keyup", (event) => {
-  if (repeating?.source === event.code) repeating = undefined;
-});
+window.addEventListener("keyup", (event) => repeats.delete(event.code));
 for (const control of document.querySelectorAll<HTMLButtonElement>(
   "[data-act]",
 )) {
   const action = Object.values(keys).find((a) => a === control.dataset.act);
   if (!action) continue;
   control.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
     e.preventDefault();
     control.setPointerCapture(e.pointerId);
     control.classList.add("pressed");
-    press(action, String(e.pointerId));
+    press(action, e.pointerId);
   });
   control.addEventListener("lostpointercapture", (e) => {
     control.classList.remove("pressed");
-    if (repeating?.source === String(e.pointerId)) repeating = undefined;
+    repeats.delete(e.pointerId);
   });
   control.onclick = (e) => {
-    if (!e.detail) {
-      if (mode === "ready") start();
-      act(action);
-    }
+    if (!e.detail) press(action);
   };
 }
-let swipe:
-  | {
-      x: number;
-      y: number;
-      stepX: number;
-      stepY: number;
-      time: number;
-      id: number;
-    }
-  | undefined;
+type Swipe = {
+  x: number;
+  y: number;
+  stepX: number;
+  stepY: number;
+  time: number;
+  id: number;
+  cell: number;
+  moved: boolean;
+  dropped: number;
+};
+let swipe: Swipe | undefined;
 board.addEventListener("pointerdown", (e) => {
-  if (mode !== "playing" || !e.isPrimary) return;
+  if (mode !== "playing" || !e.isPrimary || e.button !== 0) return;
   board.setPointerCapture(e.pointerId);
   swipe = {
     x: e.clientX,
     y: e.clientY,
+    cell: board.clientWidth / width,
+    moved: false,
+    dropped: 0,
     stepX: 0,
     stepY: 0,
     time: e.timeStamp,
     id: e.pointerId,
   };
 });
-board.addEventListener("pointermove", (e) => {
-  if (!swipe || swipe.id !== e.pointerId) return;
-  const cell = board.clientWidth / width;
-  const x = Math.round((e.clientX - swipe.x) / cell);
-  const y = Math.floor((e.clientY - swipe.y) / cell);
-  while (swipe.stepX !== x) {
-    const dir = Math.sign(x - swipe.stepX);
+// Process the final coordinates too. A fast flick may end between move events.
+function trackSwipe(e: PointerEvent) {
+  const drag = swipe;
+  if (!drag || drag.id !== e.pointerId) return;
+  const dx = (e.clientX - drag.x) / drag.cell;
+  const dy = (e.clientY - drag.y) / drag.cell;
+  if (Math.hypot(dx, dy) >= 0.45) drag.moved = true;
+  const target = Math.round(dx);
+  while (drag.stepX !== target) {
+    const dir = Math.sign(target - drag.stepX);
     act(dir === 1 ? "right" : "left");
-    swipe.stepX += dir;
+    drag.stepX += dir;
   }
-  while (swipe.stepY < y) {
-    act("down");
-    swipe.stepY++;
+  while (drag.stepY < Math.floor(dy)) {
+    if (act("down")) drag.dropped++;
+    drag.stepY++;
   }
-});
-board.addEventListener("pointerup", (e) => {
-  if (!swipe || swipe.id !== e.pointerId) return;
-  const dy = e.clientY - swipe.y,
-    dx = e.clientX - swipe.x;
-  const cell = board.clientWidth / width;
-  if (dy > cell * 2 && dy > Math.abs(dx) && e.timeStamp - swipe.time < 285)
-    act("drop");
-  else if (dy < -cell * 1.5 && -dy > Math.abs(dx)) act("hold");
-  else if (!swipe.stepX && !swipe.stepY && Math.hypot(dx, dy) < cell * 0.45)
-    act("rotate");
+  if (e.type !== "pointerup") return;
   swipe = undefined;
-});
-board.addEventListener("lostpointercapture", () => {
-  swipe = undefined;
+  if (dy > 2 && dy > Math.abs(dx) && e.timeStamp - drag.time < 285)
+    act("drop", drag.dropped);
+  else if (dy < -1.5 && -dy > Math.abs(dx)) act("hold");
+  else if (!drag.moved) act("rotate");
+}
+board.addEventListener("pointermove", trackSwipe);
+board.addEventListener("pointerup", trackSwipe);
+board.addEventListener("lostpointercapture", (event) => {
+  if (swipe?.id === event.pointerId) swipe = undefined;
 });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) pause();
 });
 window.addEventListener("blur", pause);
-window.addEventListener("resize", layout);
-motion.addEventListener("change", layout);
+window.addEventListener("resize", () => {
+  if (
+    viewWidth !== innerWidth ||
+    viewHeight !== innerHeight ||
+    scale !== devicePixelRatio
+  ) {
+    swipe = undefined;
+    layout(true);
+  }
+});
+motion.addEventListener("change", () => {
+  drawLights();
+  wake();
+});
 
 let last = performance.now(),
   ambient = 0;
+let pending = false;
+let idleTimer = 0;
+function wake() {
+  clearTimeout(idleTimer);
+  if (pending) return;
+  pending = true;
+  requestAnimationFrame(frame);
+}
 function frame(now: number) {
-  const dt = Math.min(100, now - last);
+  pending = false;
+  const dt = Math.max(0, Math.min(100, now - last));
   last = now;
   if (mode === "playing") {
-    if (repeating && now >= repeating.next) {
-      repeating.next = now + (repeating.action === "down" ? 35 : 55);
-      act(repeating.action);
-    }
+    if (repeats.size) repeatInputs(now);
     const y = game.y;
     game.tick(dt);
     if (game.impact) respond("down");
     if (y !== game.y) dirty = true;
-    audio.tick(theme, game.level);
+    audio.tick(world.id, game.interval);
   }
   if (dirty || renderer.busy) {
     renderer.draw(game, now);
     dirty = false;
   }
+  if (mode === "paused" || mode === "over") return;
   if (!motion.matches && now - ambient >= 66) {
     ambient = now;
-    shimmer(context(lights), worlds[theme] ?? worlds[0], now / 1000);
+    drawLights(now / 1000);
   }
-  requestAnimationFrame(frame);
+  if (mode === "playing") wake();
+  else if (!motion.matches) idleTimer = window.setTimeout(wake, 66);
 }
 
 for (const node of document.querySelectorAll<HTMLElement>(".label,dialog h2"))
   lettering(node, node.textContent.trim());
 state("ready");
-layout();
-requestAnimationFrame(frame);
+setTheme();

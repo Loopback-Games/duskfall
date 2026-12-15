@@ -19,7 +19,7 @@ You can hold once per turn. The opening pieces are fixed, then pieces come from 
 
 - A soft drop earns one point per cell. A hard drop earns two.
 - Clearing rows earns 100 times the square of the row count, plus 250 for each distinct star column. The current level multiplies that total.
-- Every eight rows increase the level and the falling speed.
+- Every eight rows raise the level. The music speeds up with the pieces until level 14, when each theme plays 50% faster than at the start.
 
 Switch between Sunset Valley, Aurora Lake, and Orbit Sands to change the landscape and music. The game saves the theme, audio preferences, and best score in local storage when available. Audio starts with a user gesture.
 

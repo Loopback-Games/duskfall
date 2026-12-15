@@ -1,8 +1,34 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Game, width, height } from "../dist/game.js";
+import { musicTempo } from "../dist/audio.js";
 
 const fresh = () => new Game(() => 0.42);
+
+for (const [theme, base] of Object.entries({
+  sunset: 92,
+  aurora: 72,
+  orbit: 112,
+})) {
+  test(
+    theme + " music speeds up with gravity until both reach their cap",
+    () => {
+      const game = fresh();
+      let tempo = musicTempo(theme, game.interval);
+      assert.equal(tempo, base);
+      for (let lines = 1; lines <= 120; lines++) {
+        const before = game.interval;
+        game.lines = lines;
+        const next = musicTempo(theme, game.interval);
+        if (game.interval < before)
+          assert.ok(next > tempo, "level " + game.level);
+        else assert.equal(next, tempo);
+        tempo = next;
+      }
+      assert.equal(tempo, base * 1.5);
+    },
+  );
+}
 
 test("the opening drop scores three rows and a star beam exactly once", () => {
   const game = fresh();
@@ -95,6 +121,36 @@ test("a single ordinary row clears without a beam and advances the level at eigh
   assert.equal(game.level, 2);
   assert.ok(game.interval < speed);
   assert.equal(game.board.flat().filter(Boolean).length, 4);
+});
+
+test("the next piece receives the leftover time when a frame crosses a lock", () => {
+  const a = fresh(),
+    b = fresh();
+  for (const game of [a, b]) {
+    game.tick(game.interval * (game.landing - game.y));
+  }
+  a.tick(400);
+  a.tick(100);
+  b.tick(460);
+  b.tick(40);
+  for (const game of [a, b]) game.tick(860);
+
+  assert.equal(a.y, 1);
+  assert.equal(a.y, b.y);
+});
+
+test("repeated floor rotations cannot keep a piece airborne indefinitely", () => {
+  const game = fresh();
+  for (let i = 0; i < 3; i++) game.act("drop");
+  game.board.forEach((row) => row.fill(null));
+  game.tick(game.interval * game.landing);
+  const bar = game.active;
+  for (let i = 0; i < 15 && !game.impact; i++) {
+    game.act("rotate");
+    game.act("reverse");
+    game.tick(2 * game.interval);
+  }
+  assert.equal(game.board.flat().filter(Boolean).length, bar.cells.length);
 });
 
 test("stacking to the top ends the game and freezes input and scoring", () => {

@@ -1,6 +1,7 @@
 export const worlds = [
   {
     name: "Sunset Valley",
+    id: "sunset",
     accent: "#ffb780",
     sky: ["#130f37", "#382277", "#9950a7", "#fa7482", "#ffba73", "#ffe493"],
     sun: ["#fffac0", "#ffb651"],
@@ -9,6 +10,7 @@ export const worlds = [
   },
   {
     name: "Aurora Lake",
+    id: "aurora",
     accent: "#73ffcb",
     sky: ["#070f2e", "#142764", "#235b87", "#2c9aa5", "#61dbbd", "#b2fddd"],
     sun: ["#f2ffef", "#9effe7"],
@@ -17,6 +19,7 @@ export const worlds = [
   },
   {
     name: "Orbit Sands",
+    id: "orbit",
     accent: "#ff977e",
     sky: ["#1a0b32", "#512260", "#a03162", "#f55b58", "#ff9358", "#ffd994"],
     sun: ["#ffdda7", "#ef5266"],
@@ -41,11 +44,11 @@ export function paintScene(
 ) {
   const { width: w, height: h } = ctx.canvas;
   const random = seeded(143);
-  const night = world === worlds[1],
-    desert = world === worlds[2];
+  const night = world.id === "aurora",
+    desert = world.id === "orbit";
   const water = Math.floor(h * 0.71);
   // In portrait, position the sky above the playfield so the board doesn't hide the sun.
-  const portrait = w < h && boardTop !== undefined;
+  const portrait = w < h && boardTop !== undefined && boardTop > 0.18;
   const horizon = portrait ? h * boardTop : h * 0.508;
   const sunX = Math.floor(w * (portrait ? 0.074 : 0.155));
   const sunY = Math.floor(horizon - (portrait ? w * 0.022 : 0));
@@ -180,25 +183,29 @@ export function paintScene(
   ctx.globalAlpha = 1;
 
   function tree(x: number, y: number, size: number, color: string) {
-    const top = y - size;
-    rect(x - size * 0.009, top, size * 0.018, size + 1, color);
-    const step = Math.max(1, Math.floor(size / 29));
-    for (let j = 1; j < size * 0.86; j += step) {
-      const spread = (1 + 0.215 * j) * (0.62 + random() * 0.64);
-      const band = (j % Math.ceil(size * 0.18)) / (size * 0.18);
-      for (const side of [-1, 1]) {
-        const len = spread * (0.46 + band * 0.71);
-        for (let k = 0; k < len; k++) {
-          rect(
-            x + side * k,
-            top + j + k * 0.54 + random() * step * 0.7,
-            1,
-            step * (1.4 - k / len) + random() * step,
-            color,
-          );
-        }
+    const top = Math.floor(y - size);
+    const trunk = Math.max(1, Math.round(size * 0.018));
+    rect(x - Math.floor(trunk / 2), top, trunk, size + 1, color);
+    // Tiers of branches form one stepped silhouette, even on the nearest pines.
+    const tiers = Math.min(11, Math.ceil(size / 4));
+    const step = Math.max(1, Math.floor(size / 65));
+    ctx.beginPath();
+    for (let side = -1; side <= 1; side += 2) {
+      ctx.moveTo(x, top);
+      for (let j = step; j < size * 0.91; j += step) {
+        const t = j / size,
+          band = (t * tiers) % 1;
+        const spread = Math.round(
+          t * size * (0.065 + 0.125 * band) * (0.7 + random() * 0.5),
+        );
+        const px = x + side * spread;
+        ctx.lineTo(px, top + j);
+        ctx.lineTo(px, top + j + step);
       }
+      ctx.lineTo(x, top + size * 0.8);
+      ctx.closePath();
     }
+    ctx.fill();
   }
   function profile(points: readonly number[], x: number) {
     const id = (x / w) * (points.length - 1),
@@ -285,13 +292,13 @@ export function paintScene(
   ctx.globalAlpha = 1;
 
   for (const side of [-1, 1]) {
-    const size = side < 0 ? 0.245 : 0.328;
+    const size = side < 0 ? 0.125 : 0.285;
     for (let i = 0; i < w * size; i++) {
       const x = side < 0 ? i : w - 1 - i;
       const fraction = i / (w * size);
       const y = h * (0.745 + fraction * 0.073 + Math.sin(i * 0.05) * 0.006);
       rect(x, y, 1, 1 + (1 - fraction) * h * 0.084, ridges[4]);
-      if (!desert && random() < 0.4)
+      if (!desert && random() < 0.24)
         tree(x, y + 2, (1 - fraction) * h * (0.06 + 0.2 * random()), ridges[4]);
     }
   }
@@ -334,11 +341,29 @@ export function shimmer(
   const { width: w, height: h } = ctx.canvas;
   ctx.clearRect(0, 0, w, h);
   const random = seeded(887);
+  // Draw narrow ripples under the sun, leaving the still landscape cached.
+  if (w >= h) {
+    ctx.fillStyle = world.sun[0];
+    for (let i = 0; i < 34; i++) {
+      const depth = random();
+      const phase = seconds * (1 + random()) + i;
+      const x = w * 0.155 + (random() - 0.5) * h * (0.045 + depth * 0.115);
+      const y = h * (0.713 + depth * 0.127);
+      ctx.globalAlpha = 0.25 + 0.24 * Math.sin(phase);
+      ctx.fillRect(
+        Math.round(x + Math.sin(phase) * 2),
+        Math.floor(y),
+        1 + Math.floor(random() * 7),
+        1,
+      );
+    }
+  }
   for (let i = 0; i < 120; i++) {
     const x = random() * w,
       phase = seconds * (0.4 + random()) + i * 3;
     const y = i < 60 ? random() * h * 0.4 : h * (0.68 + random() * 0.32);
     ctx.globalAlpha = Math.max(0, Math.sin(phase));
+    if (ctx.globalAlpha === 0) continue;
     ctx.fillStyle = i < 60 ? "#fff" : world.sun[0];
     const px = Math.round(x + (i < 60 ? 0 : 7 * Math.cos(phase * 0.5)));
     const py = Math.round(y + (i < 60 ? 0 : 4 * Math.sin(phase * 0.7)));

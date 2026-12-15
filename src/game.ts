@@ -1,5 +1,8 @@
 export const width = 9;
 export const height = 17;
+export const fallInterval = { initial: 900, minimum: 85 } as const;
+const lockDelay = 460;
+const resetLimit = 10;
 
 type Point = { x: number; y: number };
 export type Shape = { cells: Point[]; color: number; star: boolean };
@@ -7,6 +10,8 @@ export type Block = { color: number; star: boolean };
 export type Action =
   "left" | "right" | "down" | "rotate" | "reverse" | "drop" | "hold";
 export type Impact = {
+  distance: number;
+  color: number;
   rows: number[];
   beams: number[];
   cells: Point[];
@@ -37,10 +42,13 @@ const shapes = [
 ];
 
 export function extent(cells: Point[]) {
-  return {
-    w: 1 + Math.max(...cells.map((p) => p.x)),
-    h: 1 + Math.max(...cells.map((p) => p.y)),
-  };
+  let w = 0,
+    h = 0;
+  for (const { x, y } of cells) {
+    w = Math.max(w, x + 1);
+    h = Math.max(h, y + 1);
+  }
+  return { w, h };
 }
 
 function rotate(piece: Shape, clockwise: boolean): Shape {
@@ -103,7 +111,10 @@ export class Game {
     return 1 + Math.floor(this.lines / 8);
   }
   get interval() {
-    return Math.max(85, 900 * 0.83 ** (this.level - 1));
+    return Math.max(
+      fallInterval.minimum,
+      fallInterval.initial * 0.83 ** (this.level - 1),
+    );
   }
   get landing() {
     let y = this.y;
@@ -148,7 +159,7 @@ export class Game {
     return piece.cells.every((p) => this.board[y + p.y]?.[x + p.x] === null);
   }
 
-  act(action: Action): boolean {
+  act(action: Action, draggedCells = 0): boolean {
     if (this.over) return false;
     this.impact = null;
     if (action === "hold") {
@@ -161,9 +172,11 @@ export class Game {
     }
     if (action === "drop") {
       const end = this.landing;
-      this.score += 2 * (end - this.y);
+      const distance = end - this.y;
+      // A flick starts as a soft drop. Its first cells already earned one point each.
+      this.score += 2 * distance + draggedCells;
       this.y = end;
-      this.lock();
+      this.lock(distance + draggedCells);
       return true;
     }
     if (action === "down") {
@@ -177,9 +190,11 @@ export class Game {
     const piece = turn ? rotate(this.active, action === "rotate") : this.active;
     const offsets = turn ? [0, -1, 1, -2, 2] : [action === "left" ? -1 : 1];
     for (const dy of turn ? [0, -1, -2] : [0]) {
+      // Kicking off the floor also buys time, even before the first grounded tick.
+      if (dy < 0 && this.resets >= resetLimit) break;
       for (const dx of offsets) {
         if (!this.fits(this.x + dx, this.y + dy, piece)) continue;
-        if (this.grounded && this.resets < 10) {
+        if ((this.grounded || dy < 0) && this.resets < resetLimit) {
           this.grounded = 0;
           this.resets++;
         }
@@ -194,14 +209,18 @@ export class Game {
 
   tick(ms: number) {
     this.impact = null;
-    if (this.over) return;
-    // Consume time up to each gravity step so lock timing is independent of refresh rate.
+    // A frame may straddle a gravity step or the start of the next piece.
     let remaining = ms;
-    while (remaining > 0) {
+    while (remaining > 0 && !this.over) {
       if (!this.fits(this.x, this.y + 1, this.active)) {
-        this.grounded += remaining;
-        if (this.grounded >= 460) this.lock();
-        return;
+        const untilLock = lockDelay - this.grounded;
+        if (remaining < untilLock) {
+          this.grounded += remaining;
+          return;
+        }
+        remaining -= untilLock;
+        this.lock();
+        continue;
       }
       const dt = Math.min(remaining, this.interval - this.gravity);
       this.gravity += dt;
@@ -213,7 +232,7 @@ export class Game {
     }
   }
 
-  private lock() {
+  private lock(distance = 0) {
     const cells = this.active.cells.map((p) => ({
       x: this.x + p.x,
       y: this.y + p.y,
@@ -247,7 +266,14 @@ export class Game {
       this.score += points;
       this.lines += rows.length;
     }
-    this.impact = { cells, rows, beams: [...columns], points };
+    this.impact = {
+      cells,
+      rows,
+      beams: [...columns],
+      points,
+      distance,
+      color: this.active.color,
+    };
     this.canHold = true;
     this.spawn(this.takeNext());
   }

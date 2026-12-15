@@ -1,26 +1,34 @@
-import type { Action, Impact } from "./game.js";
+import { fallInterval, type Action, type Impact } from "./game.js";
+import type { World } from "./scenery.js";
 
-const scores = [
-  {
+const scores = {
+  sunset: {
     tempo: 92,
     bass: [45, 41, 48, 43],
     pattern: [0, 7, 12, 15, 19, 22, 24, 19],
     wave: "triangle",
   },
-  {
+  aurora: {
     tempo: 72,
     bass: [38, 41, 45, 43],
     pattern: [0, 12, 19, 26, 19, 24, 31, 26],
     wave: "sine",
   },
-  {
+  orbit: {
     tempo: 112,
     bass: [40, 43, 38, 36],
     pattern: [0, 7, 10, 12, 15, 19, 22, 12],
     wave: "square",
   },
-] as const;
+} as const;
 const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
+
+// Gravity accelerates exponentially. Give each speed increase a similar musical step.
+const speedRange = Math.log(fallInterval.initial / fallInterval.minimum);
+export function musicTempo(theme: World["id"], interval: number) {
+  const progress = Math.log(fallInterval.initial / interval) / speedRange;
+  return Math.round(scores[theme].tempo * (1 + 0.5 * progress));
+}
 
 class Synth {
   ctx = new AudioContext();
@@ -84,16 +92,19 @@ class Synth {
   }
 
   // Schedule on the audio clock ahead of the next animation frame.
-  sequence(theme: number, level: number) {
-    const track = scores[theme] ?? scores[0];
-    const beat = 30 / (track.tempo + Math.min(level - 1, 10) * 2);
+  sequence(theme: World["id"], interval: number) {
+    const track = scores[theme];
     const now = this.ctx.currentTime;
     if (this.time < now) this.time = now + 0.02;
     while (this.time < now + 0.14) {
+      const beat = 30 / musicTempo(theme, interval);
       const i = this.step % 8;
       const root = track.bass[Math.floor(this.step / 8) % 4] ?? 45;
       const third =
-        (theme === 0 && root !== 45) || (theme === 2 && root !== 40) ? 4 : 3;
+        (theme === "sunset" && root !== 45) ||
+        (theme === "orbit" && root !== 40)
+          ? 4
+          : 3;
       if (i === 0) {
         for (const offset of [0, third, 7, 14]) {
           this.note(
@@ -126,7 +137,7 @@ class Synth {
           this.time,
           hz(root + 12 + pitch),
           beat * 2.8,
-          theme === 2 ? 0.014 : 0.068,
+          theme === "orbit" ? 0.014 : 0.068,
           track.wave,
         );
       this.step++;
@@ -206,8 +217,8 @@ export class Audio {
       0.01,
     );
   }
-  tick(theme: number, level: number) {
-    if (this.music) this.synth?.sequence(theme, level);
+  tick(theme: World["id"], interval: number) {
+    if (this.music) this.synth?.sequence(theme, interval);
   }
   play(action: Action | "start" | "over", impact: Impact | null = null) {
     if (this.effects) this.synth?.sound(action, impact);

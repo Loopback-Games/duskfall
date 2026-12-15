@@ -55,26 +55,37 @@ function pixels(
 // Keep real, selectable-by-assistive-technology text behind the custom lettering.
 export function lettering(node: HTMLElement, value: string) {
   const previous = node.querySelector("span.sr");
-  if (previous?.textContent === value) return;
-  const text = document.createElement("span");
-  text.className = "sr";
-  text.textContent = value;
-  const art = document.createElement("canvas");
-  art.setAttribute("aria-hidden", "true");
-  const n = value.length;
-  art.width = n * 14 - 2;
-  art.height = 14;
-  art.style.height = "1em";
-  art.style.maxWidth = "100%";
+  const oldValue = previous?.textContent;
+  if (oldValue === value) return;
+  let art = node.querySelector<HTMLCanvasElement>("canvas:not([data-icon])");
+  if (!previous || !art) {
+    const text = document.createElement("span");
+    text.className = "sr";
+    text.textContent = value;
+    art = document.createElement("canvas");
+    art.setAttribute("aria-hidden", "true");
+    art.height = 14;
+    art.style.height = "1em";
+    art.style.maxWidth = "100%";
+    const icon = node.querySelector("[data-icon]");
+    node.replaceChildren(...(icon ? [icon] : []), text, art);
+  } else previous.textContent = value;
   const ctx = context(art);
-  ctx.fillStyle = getComputedStyle(node).color;
-  [...value.toUpperCase()].forEach((char, i) =>
+  const width = value.length * 14 - 2;
+  const redraw = art.width !== width || !previous;
+  if (redraw) {
+    art.width = width;
+    ctx.fillStyle = getComputedStyle(node).color;
+  }
+  [...value.toUpperCase()].forEach((char, i) => {
+    if (!redraw) {
+      if (oldValue?.[i] === char) return;
+      ctx.clearRect(i * 14, 0, 14, 14);
+    }
     pixels(glyphs[char] ?? [], 5, (x, y) =>
       ctx.fillRect(i * 14 + x * 2, y * 2, 3, 2),
-    ),
-  );
-  const icon = node.querySelector("[data-icon]");
-  node.replaceChildren(...(icon ? [icon] : []), text, art);
+    );
+  });
 }
 
 export function logo(canvas: HTMLCanvasElement, accent: string) {
